@@ -4143,13 +4143,12 @@
                 expensesSnapshot.forEach(doc => {
                     const expense = doc.data();
 
-                    // Skip paid expenses
-                    if (expense.paid) return;
-
+                    // Paid expenses stay listed (dimmed) so they can be toggled back to unpaid.
+                    // Settlement/bill totals only count unpaid expenses (see calculateSettlement).
                     expenses.push(expense);
 
                     const row = tbody.insertRow();
-                    row.style.cssText = 'border-bottom: 1px solid #e0e0e0;';
+                    row.style.cssText = 'border-bottom: 1px solid #e0e0e0;' + (expense.paid ? ' opacity: 0.55;' : '');
 
                     const dateCell = row.insertCell();
                     dateCell.textContent = new Date(expense.date).toLocaleDateString('en-ZA');
@@ -4184,7 +4183,7 @@
                     paidCell.style.cssText = 'padding: 12px 10px;';
 
                     const actionCell = row.insertCell();
-                    actionCell.innerHTML = `<button class="btn-delete" onclick="deleteExpense('${doc.id}')">Delete</button>`;
+                    actionCell.innerHTML = `<button class="btn-toggle-paid" onclick="toggleExpensePaid('${doc.id}', ${!expense.paid})">${expense.paid ? 'Mark unpaid' : 'Mark paid'}</button> <button class="btn-delete" onclick="deleteExpense('${doc.id}')">Delete</button>`;
                     actionCell.style.cssText = 'padding: 12px 10px;';
                 });
 
@@ -4457,6 +4456,28 @@
                 await loadRecurringTemplates();
             } catch (error) {
                 expensesList.innerHTML = `<p style="color: #dc3545;">Error loading expenses: ${error.message}</p>`;
+            }
+        }
+
+        // Manually toggle an expense's paid status from the expense list.
+        // Marking paid does not create a payment record; marking unpaid clears the paid date.
+        async function toggleExpensePaid(expenseId, markPaid) {
+            try {
+                const ref = db.collection('families').doc(currentFamily).collection('expenses').doc(expenseId);
+                if (markPaid) {
+                    await ref.update({ paid: true, paidDate: new Date().toISOString(), manuallyPaid: true });
+                } else {
+                    await ref.update({
+                        paid: false,
+                        paidDate: firebase.firestore.FieldValue.delete(),
+                        coveredByPayment: firebase.firestore.FieldValue.delete(),
+                        manuallyPaid: firebase.firestore.FieldValue.delete()
+                    });
+                }
+                showNotification(markPaid ? 'Marked as paid' : 'Marked as unpaid', 'success');
+                loadExpenses();
+            } catch (error) {
+                showNotification(error.message, 'error');
             }
         }
 
