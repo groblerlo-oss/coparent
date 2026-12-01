@@ -4110,6 +4110,9 @@
                 // Fix retroactive loan balances based on past payments
                 await retroactiveFixLoanBalances(currentFamily);
 
+                // Make sure every active recurring template has an unpaid item for the current month
+                await ensureMonthlyRecurringExpenses(currentFamily);
+
                 const expensesSnapshot = await db.collection('families').doc(currentFamily)
                     .collection('expenses')
                     .orderBy('date', 'desc')
@@ -4456,6 +4459,55 @@
                 await loadRecurringTemplates();
             } catch (error) {
                 expensesList.innerHTML = `<p style="color: #dc3545;">Error loading expenses: ${error.message}</p>`;
+            }
+        }
+
+        // Creates one unpaid expense per active monthly recurring template for the current month,
+        // dated the last day of that month, unless one already exists for that template and month.
+        // Paid status is per month: a paid item never blocks the next month's item.
+        async function ensureMonthlyRecurringExpenses(familyId) {
+            try {
+                const now = new Date();
+                const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+                const dueDate = `${monthKey}-${String(lastDay).padStart(2, '0')}`;
+                const familyRef = db.collection('families').doc(familyId);
+                const [templatesSnap, expensesSnap] = await Promise.all([
+                    familyRef.collection('templates').get(),
+                    familyRef.collection('expenses').get()
+                ]);
+                const existing = new Set(expensesSnap.docs
+                    .filter(d => d.data().templateId)
+                    .map(d => `${d.data().templateId}|${String(d.data().date || '').slice(0, 7)}`));
+                const user = auth.currentUser;
+                for (const tDoc of templatesSnap.docs) {
+                    const t = tDoc.data();
+                    if (t.active === false) continue;
+                    if (t.frequency && t.frequency !== 'monthly') continue;
+                    const startMonth = String(t.startDate || '').slice(0, 7);
+                    if (!startMonth || monthKey < startMonth) continue;
+                    if (t.endDate && monthKey > String(t.endDate).slice(0, 7)) continue;
+                    const key = `${tDoc.id}|${monthKey}`;
+                    if (existing.has(key)) continue;
+                    await familyRef.collection('expenses').add({
+                        description: t.description,
+                        date: dueDate,
+                        amount: t.amount,
+                        category: t.category || null,
+                        paidBy: t.paidBy,
+                        isRecurring: true,
+                        templateId: tDoc.id,
+                        generatedMonth: monthKey,
+                        createdBy: user ? user.uid : null,
+                        createdByName: user ? (user.email || 'Unknown User') : 'Unknown User',
+                        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                        isArchived: false,
+                        paid: false
+                    });
+                    existing.add(key);
+                }
+            } catch (error) {
+                console.error('Error generating monthly recurring expenses:', error);
             }
         }
 
