@@ -4036,7 +4036,14 @@
                 .where('to', '==', settlement.to)
                 .get();
 
-            const payments = paymentsSnap.docs.map(doc => doc.data());
+            // Only payments on or after the family's billStartDate count against the current balance.
+            // Earlier payments were already applied to earlier bills and must not reduce the new one.
+            const familySnap = await db.collection('families').doc(familyId).get();
+            const billStartDate = familySnap.exists ? familySnap.data().billStartDate : null;
+
+            const payments = paymentsSnap.docs
+                .map(doc => doc.data())
+                .filter(p => !billStartDate || String(p.date) >= billStartDate);
             const totalPaid = payments.reduce((sum, p) => sum + p.amount, 0);
             const amountToUse = totalAmount !== null ? totalAmount : settlement.amount;
 
