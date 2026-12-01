@@ -4146,8 +4146,9 @@
                 expensesSnapshot.forEach(doc => {
                     const expense = doc.data();
 
-                    // Paid expenses stay listed (dimmed) so they can be toggled back to unpaid.
-                    // Settlement/bill totals only count unpaid expenses (see calculateSettlement).
+                    // Paid expenses move to Payment History (see renderPaidExpenses); the bill lists unpaid only.
+                    if (expense.paid) return;
+
                     expenses.push(expense);
 
                     const row = tbody.insertRow();
@@ -5465,6 +5466,7 @@
 
             if (payments.length === 0) {
                 historyList.innerHTML = '<div style="color: #999; text-align: center; padding: 10px;">No payments recorded yet</div>';
+                await renderPaidExpenses(familyId);
                 return;
             }
 
@@ -5556,6 +5558,40 @@
             });
 
             historyList.innerHTML = html;
+            await renderPaidExpenses(familyId);
+        }
+
+        // Paid expenses are listed under Payment History (not in the bill's expense list).
+        // Each can be marked unpaid again from here.
+        async function renderPaidExpenses(familyId) {
+            let box = document.getElementById('paidExpensesHistory');
+            if (!box) {
+                box = document.createElement('div');
+                box.id = 'paidExpensesHistory';
+                document.getElementById('paymentHistoryList').insertAdjacentElement('afterend', box);
+            }
+            try {
+                const snap = await db.collection('families').doc(familyId).collection('expenses').get();
+                const paid = snap.docs
+                    .map(d => ({ id: d.id, ...d.data() }))
+                    .filter(e => e.paid)
+                    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+                if (paid.length === 0) {
+                    box.innerHTML = '';
+                    return;
+                }
+                const total = paid.reduce((sum, e) => sum + (e.amount || 0), 0);
+                let html = `<div style="margin-top: 16px; font-weight: 600; color: #333;">Paid expenses (${paid.length}) – ${formatZAR(total)}</div>`;
+                paid.forEach(e => {
+                    html += `<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid #f0f0f0; font-size: 0.9em;">
+                        <span>${new Date(e.date).toLocaleDateString('en-ZA')} – ${e.description} (${e.paidBy}) – ${formatZAR(e.amount)}</span>
+                        <button class="btn-toggle-paid" onclick="toggleExpensePaid('${e.id}', false)">Mark unpaid</button>
+                    </div>`;
+                });
+                box.innerHTML = html;
+            } catch (error) {
+                console.error('Error loading paid expenses:', error);
+            }
         }
 
         // TASK 7: Weekly Schedule Management
